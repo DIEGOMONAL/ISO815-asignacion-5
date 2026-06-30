@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nómina UNAPEC - APAP</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", Tahoma, sans-serif;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 24px;
+      background: #f4f6f9;
+      color: #1a1a2e;
+    }
+    h1 { margin-bottom: 4px; font-size: 1.6rem; }
+    .subtitle { color: #555; margin-bottom: 20px; }
+    .links { margin-bottom: 20px; }
+    .links a {
+      color: #1565c0;
+      margin-right: 16px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .links a:hover { text-decoration: underline; }
+    label { display: block; font-weight: 600; margin-bottom: 8px; }
+    textarea {
+      width: 100%;
+      min-height: 220px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 13px;
+      padding: 12px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      resize: vertical;
+    }
+    .actions { margin: 16px 0; display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary { background: #1565c0; color: #fff; }
+    .btn-primary:hover { background: #0d47a1; }
+    .btn-secondary { background: #2e7d32; color: #fff; }
+    .btn-secondary:hover { background: #1b5e20; }
+    .btn-outline { background: #fff; color: #333; border: 1px solid #ccc; }
+    #resultado {
+      background: #fff;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 16px;
+      display: none;
+    }
+    #resultado.visible { display: block; }
+    .meta { color: #555; margin-bottom: 12px; }
+    .linea {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 13px;
+      background: #263238;
+      color: #a5d6a7;
+      padding: 12px;
+      border-radius: 6px;
+      word-break: break-all;
+      line-height: 1.6;
+    }
+    .linea + .linea { margin-top: 8px; }
+    .badge {
+      display: inline-block;
+      background: #e3f2fd;
+      color: #1565c0;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 12px;
+      margin-left: 8px;
+    }
+    .error {
+      background: #ffebee;
+      color: #c62828;
+      padding: 12px;
+      border-radius: 8px;
+      margin-top: 12px;
+      display: none;
+    }
+    .error.visible { display: block; }
+  </style>
+</head>
+<body>
+  <h1>Nómina UNAPEC → APAP</h1>
+  <p class="subtitle">Convierte JSON de empleados a archivo de texto de longitud fija (100 caracteres por registro).</p>
+
+  <div class="links">
+    <a href="/docs" target="_blank">Swagger UI (OpenAPI)</a>
+    <a href="/redoc" target="_blank">ReDoc</a>
+  </div>
+
+  <label for="jsonInput">JSON de entrada</label>
+  <textarea id="jsonInput">{
+  "empleados": [
+    {
+      "cedula": "001-1234567-8",
+      "numero_cuenta_apap": "12345678901234567890",
+      "monto_pagar": 1500.50,
+      "nombre_empleado": "PEREZ GOMEZ JUAN CARLOS",
+      "fecha_aplicacion": "20250629",
+      "codigo_concepto": "NOM01"
+    }
+  ]
+}</textarea>
+
+  <div class="actions">
+    <button class="btn-primary" id="btnGenerar">Generar archivo</button>
+    <button class="btn-secondary" id="btnDescargar">Descargar .txt</button>
+    <button class="btn-outline" id="btnEjemplo">Restaurar ejemplo</button>
+  </div>
+
+  <div id="error" class="error"></div>
+
+  <div id="resultado">
+    <p class="meta">Registros generados: <strong id="totalRegistros">0</strong></p>
+    <div id="lineas"></div>
+  </div>
+
+  <script>
+    const ejemplo = document.getElementById("jsonInput").value;
+
+    function parseJson() {
+      try {
+        return JSON.parse(document.getElementById("jsonInput").value);
+      } catch (e) {
+        throw new Error("JSON inválido: " + e.message);
+      }
+    }
+
+    function mostrarError(mensaje) {
+      const el = document.getElementById("error");
+      el.textContent = mensaje;
+      el.classList.add("visible");
+    }
+
+    function ocultarError() {
+      document.getElementById("error").classList.remove("visible");
+    }
+
+    function mostrarResultado(data) {
+      const contenedor = document.getElementById("lineas");
+      contenedor.innerHTML = "";
+      document.getElementById("totalRegistros").textContent = data.total_registros;
+
+      data.contenido.split("\n").forEach((linea, i) => {
+        const div = document.createElement("div");
+        div.className = "linea";
+        div.innerHTML = `Línea ${i + 1} <span class="badge">${linea.length} caracteres</span><br>${linea}`;
+        contenedor.appendChild(div);
+      });
+
+      document.getElementById("resultado").classList.add("visible");
+    }
+
+    async function generarArchivo() {
+      ocultarError();
+      let payload;
+      try {
+        payload = parseJson();
+      } catch (e) {
+        mostrarError(e.message);
+        return;
+      }
+
+      const resp = await fetch("/api/nomina/generar-archivo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await resp.json();
+      if (!resp.ok) {
+        const detalle = data.detail;
+        const msg = typeof detalle === "object"
+          ? `${detalle.campo}: ${detalle.mensaje}`
+          : JSON.stringify(detalle);
+        mostrarError("Error " + resp.status + " — " + msg);
+        return;
+      }
+
+      mostrarResultado(data);
+    }
+
+    async function descargarArchivo() {
+      ocultarError();
+      let payload;
+      try {
+        payload = parseJson();
+      } catch (e) {
+        mostrarError(e.message);
+        return;
+      }
+
+      const resp = await fetch("/api/nomina/generar-archivo/descargar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!resp.ok) {
+        const data = await resp.json();
+        const detalle = data.detail;
+        const msg = typeof detalle === "object"
+          ? `${detalle.campo}: ${detalle.mensaje}`
+          : JSON.stringify(detalle);
+        mostrarError("Error " + resp.status + " — " + msg);
+        return;
+      }
+
+      const texto = await resp.text();
+      const blob = new Blob([texto], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "nomina_apap.txt";
+      a.click();
+      URL.revokeObjectURL(url);
+
+      mostrarResultado({
+        total_registros: texto.split("\n").filter(l => l.trim()).length,
+        contenido: texto,
+      });
+    }
+
+    document.getElementById("btnGenerar").addEventListener("click", generarArchivo);
+    document.getElementById("btnDescargar").addEventListener("click", descargarArchivo);
+    document.getElementById("btnEjemplo").addEventListener("click", () => {
+      document.getElementById("jsonInput").value = ejemplo;
+      ocultarError();
+    });
+  </script>
+</body>
+</html>
